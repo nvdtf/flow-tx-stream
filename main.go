@@ -7,10 +7,14 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/onflow/flow-go-sdk"
+	"github.com/onflow/flow-go-sdk/access"
 	"github.com/onflow/flow-go-sdk/access/grpc"
 )
 
-var ctx = context.Background()
+var (
+	ctx        = context.Background()
+	flowClient access.Client
+)
 
 // Styles
 var (
@@ -76,7 +80,8 @@ var (
 )
 
 func main() {
-	flowClient, err := grpc.NewClient(grpc.EmulatorHost)
+	var err error
+	flowClient, err = grpc.NewClient(grpc.EmulatorHost)
 	panicIfError(err)
 
 	header, err := flowClient.GetLatestBlockHeader(ctx, true)
@@ -155,11 +160,18 @@ func printTransaction(blockHeight uint64, txID string, events []*flow.Event, res
 	fmt.Printf("%s %s %s  %s\n", b("│"), txStyle.Render("TX"), txIDStyle.Render(txID), statusBadge)
 	fmt.Printf("%s %s\n", b("│"), blockStyle.Render(fmt.Sprintf("Block: %d", blockHeight)))
 
-	// If failed, look for error in events (typically in flow.TransactionExecuted event)
+	// If failed, fetch full transaction result to get the error
 	if failed {
-		errorMsg := findErrorMessage(events)
-		if errorMsg != "" {
-			fmt.Printf("%s %s\n", b("│"), errorMsgStyle.Render("Error: "+errorMsg))
+		txIdentifier := flow.HexToID(txID)
+		fullResult, err := flowClient.GetTransactionResult(ctx, txIdentifier)
+		if err == nil && fullResult.Error != nil {
+			fmt.Printf("%s %s\n", b("│"), errorMsgStyle.Render("Error: "+fullResult.Error.Error()))
+		}
+
+		// Also check events for additional error context
+		eventErrorMsg := findErrorInEvents(events)
+		if eventErrorMsg != "" {
+			fmt.Printf("%s %s\n", b("│"), blockStyle.Render("Event details: "+eventErrorMsg))
 		}
 	}
 
@@ -225,7 +237,7 @@ func getConnector(isLast bool) string {
 	return borderStyle.Render("│")
 }
 
-func findErrorMessage(events []*flow.Event) string {
+func findErrorInEvents(events []*flow.Event) string {
 	for _, event := range events {
 		eventType := string(event.Type)
 		// Look for failure-related events or error fields
